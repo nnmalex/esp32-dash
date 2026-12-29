@@ -130,6 +130,12 @@ font:
       - "\U000F012C"  # mdi-check
       - "\U000F14DE"  # mdi-rocket-launch
       - "\U000F032A"  # mdi-leaf
+      # Binary sensor tiles (components/calendar_json/tile_classes.h)
+      - "\U000F05AE"  # mdi-window-closed
+      - "\U000F05B1"  # mdi-window-open
+      - "\U000F0392"  # mdi-smoke-detector (smoke / gas / CO)
+      - "\U000F0028"  # mdi-alert-circle (problem)
+      - "\U000F05E0"  # mdi-check-circle (no problem)
   - file: 'https://github.com/Templarian/MaterialDesign-Webfont/raw/v7.4.47/fonts/materialdesignicons-webfont.ttf'
     id: icon_font_large
     size: 50

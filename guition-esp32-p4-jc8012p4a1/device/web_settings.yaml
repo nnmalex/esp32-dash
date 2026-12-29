@@ -18,7 +18,9 @@
 # network).
 #
 # To add a setting: declare the entity with `internal: true`, then list it
-# below. Field order is page order; `group` makes the sections.
+# below. Field order is page order; `group` makes the sections. Free text that
+# only a lambda reads can be a `string:` field instead: no entity, the page
+# stores it itself; read it with id(settings_page).string_value("<key>").
 # =============================================================================
 
 substitutions:
@@ -34,6 +36,10 @@ calendar_json:
     title: "${friendly_name}"
     username: "${settings_username}"
     password: "${settings_password}"
+    # A tile's on / off text changed: key is idle_sensor_on_<slot> or _off_<slot>.
+    on_string: !lambda |-
+      if (strncmp(key, "idle_sensor_", 12) == 0)
+        id(idle_sensor_reformat).execute(atoi(strrchr(key, '_') + 1));
     fields:
       - text: media_player_entity
         group: "Music"
@@ -72,60 +78,210 @@ calendar_json:
       - number: idle_sensor_prec_0
         group: "Sensor tiles"
         label: "Tile 1 precision"
+      - string: idle_sensor_on_0
+        group: "Sensor tiles"
+        label: "Tile 1 text when on"
+        placeholder: "Default"
+        help: "Shown instead of the state, e.g. \"Open\". Empty uses the default for the sensor's type."
+        only_for:
+          field: idle_sensor_entity_0
+          domain: [binary_sensor]
+      - string: idle_sensor_off_0
+        group: "Sensor tiles"
+        label: "Tile 1 text when off"
+        placeholder: "Default"
+        only_for:
+          field: idle_sensor_entity_0
+          domain: [binary_sensor]
       - text: idle_sensor_entity_1
         group: "Sensor tiles"
         label: "Tile 2 (left)"
       - number: idle_sensor_prec_1
         group: "Sensor tiles"
         label: "Tile 2 precision"
+      - string: idle_sensor_on_1
+        group: "Sensor tiles"
+        label: "Tile 2 text when on"
+        placeholder: "Default"
+        help: "Shown instead of the state, e.g. \"Open\". Empty uses the default for the sensor's type."
+        only_for:
+          field: idle_sensor_entity_1
+          domain: [binary_sensor]
+      - string: idle_sensor_off_1
+        group: "Sensor tiles"
+        label: "Tile 2 text when off"
+        placeholder: "Default"
+        only_for:
+          field: idle_sensor_entity_1
+          domain: [binary_sensor]
       - text: idle_sensor_entity_2
         group: "Sensor tiles"
         label: "Tile 3 (left)"
       - number: idle_sensor_prec_2
         group: "Sensor tiles"
         label: "Tile 3 precision"
+      - string: idle_sensor_on_2
+        group: "Sensor tiles"
+        label: "Tile 3 text when on"
+        placeholder: "Default"
+        help: "Shown instead of the state, e.g. \"Open\". Empty uses the default for the sensor's type."
+        only_for:
+          field: idle_sensor_entity_2
+          domain: [binary_sensor]
+      - string: idle_sensor_off_2
+        group: "Sensor tiles"
+        label: "Tile 3 text when off"
+        placeholder: "Default"
+        only_for:
+          field: idle_sensor_entity_2
+          domain: [binary_sensor]
       - text: idle_sensor_entity_3
         group: "Sensor tiles"
         label: "Tile 4 (left)"
       - number: idle_sensor_prec_3
         group: "Sensor tiles"
         label: "Tile 4 precision"
+      - string: idle_sensor_on_3
+        group: "Sensor tiles"
+        label: "Tile 4 text when on"
+        placeholder: "Default"
+        help: "Shown instead of the state, e.g. \"Open\". Empty uses the default for the sensor's type."
+        only_for:
+          field: idle_sensor_entity_3
+          domain: [binary_sensor]
+      - string: idle_sensor_off_3
+        group: "Sensor tiles"
+        label: "Tile 4 text when off"
+        placeholder: "Default"
+        only_for:
+          field: idle_sensor_entity_3
+          domain: [binary_sensor]
       - text: idle_sensor_entity_4
         group: "Sensor tiles"
         label: "Tile 5 (left)"
       - number: idle_sensor_prec_4
         group: "Sensor tiles"
         label: "Tile 5 precision"
+      - string: idle_sensor_on_4
+        group: "Sensor tiles"
+        label: "Tile 5 text when on"
+        placeholder: "Default"
+        help: "Shown instead of the state, e.g. \"Open\". Empty uses the default for the sensor's type."
+        only_for:
+          field: idle_sensor_entity_4
+          domain: [binary_sensor]
+      - string: idle_sensor_off_4
+        group: "Sensor tiles"
+        label: "Tile 5 text when off"
+        placeholder: "Default"
+        only_for:
+          field: idle_sensor_entity_4
+          domain: [binary_sensor]
       - text: idle_sensor_entity_5
         group: "Sensor tiles"
         label: "Tile 6 (right)"
       - number: idle_sensor_prec_5
         group: "Sensor tiles"
         label: "Tile 6 precision"
+      - string: idle_sensor_on_5
+        group: "Sensor tiles"
+        label: "Tile 6 text when on"
+        placeholder: "Default"
+        help: "Shown instead of the state, e.g. \"Open\". Empty uses the default for the sensor's type."
+        only_for:
+          field: idle_sensor_entity_5
+          domain: [binary_sensor]
+      - string: idle_sensor_off_5
+        group: "Sensor tiles"
+        label: "Tile 6 text when off"
+        placeholder: "Default"
+        only_for:
+          field: idle_sensor_entity_5
+          domain: [binary_sensor]
       - text: idle_sensor_entity_6
         group: "Sensor tiles"
         label: "Tile 7 (right)"
       - number: idle_sensor_prec_6
         group: "Sensor tiles"
         label: "Tile 7 precision"
+      - string: idle_sensor_on_6
+        group: "Sensor tiles"
+        label: "Tile 7 text when on"
+        placeholder: "Default"
+        help: "Shown instead of the state, e.g. \"Open\". Empty uses the default for the sensor's type."
+        only_for:
+          field: idle_sensor_entity_6
+          domain: [binary_sensor]
+      - string: idle_sensor_off_6
+        group: "Sensor tiles"
+        label: "Tile 7 text when off"
+        placeholder: "Default"
+        only_for:
+          field: idle_sensor_entity_6
+          domain: [binary_sensor]
       - text: idle_sensor_entity_7
         group: "Sensor tiles"
         label: "Tile 8 (right)"
       - number: idle_sensor_prec_7
         group: "Sensor tiles"
         label: "Tile 8 precision"
+      - string: idle_sensor_on_7
+        group: "Sensor tiles"
+        label: "Tile 8 text when on"
+        placeholder: "Default"
+        help: "Shown instead of the state, e.g. \"Open\". Empty uses the default for the sensor's type."
+        only_for:
+          field: idle_sensor_entity_7
+          domain: [binary_sensor]
+      - string: idle_sensor_off_7
+        group: "Sensor tiles"
+        label: "Tile 8 text when off"
+        placeholder: "Default"
+        only_for:
+          field: idle_sensor_entity_7
+          domain: [binary_sensor]
       - text: idle_sensor_entity_8
         group: "Sensor tiles"
         label: "Tile 9 (right)"
       - number: idle_sensor_prec_8
         group: "Sensor tiles"
         label: "Tile 9 precision"
+      - string: idle_sensor_on_8
+        group: "Sensor tiles"
+        label: "Tile 9 text when on"
+        placeholder: "Default"
+        help: "Shown instead of the state, e.g. \"Open\". Empty uses the default for the sensor's type."
+        only_for:
+          field: idle_sensor_entity_8
+          domain: [binary_sensor]
+      - string: idle_sensor_off_8
+        group: "Sensor tiles"
+        label: "Tile 9 text when off"
+        placeholder: "Default"
+        only_for:
+          field: idle_sensor_entity_8
+          domain: [binary_sensor]
       - text: idle_sensor_entity_9
         group: "Sensor tiles"
         label: "Tile 10 (right)"
       - number: idle_sensor_prec_9
         group: "Sensor tiles"
         label: "Tile 10 precision"
+      - string: idle_sensor_on_9
+        group: "Sensor tiles"
+        label: "Tile 10 text when on"
+        placeholder: "Default"
+        help: "Shown instead of the state, e.g. \"Open\". Empty uses the default for the sensor's type."
+        only_for:
+          field: idle_sensor_entity_9
+          domain: [binary_sensor]
+      - string: idle_sensor_off_9
+        group: "Sensor tiles"
+        label: "Tile 10 text when off"
+        placeholder: "Default"
+        only_for:
+          field: idle_sensor_entity_9
+          domain: [binary_sensor]
       - text: calendar_entity_select_0
         group: "Calendar"
         label: "Calendar 1"

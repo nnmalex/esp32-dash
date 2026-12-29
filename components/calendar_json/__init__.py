@@ -29,6 +29,12 @@ CONF_TEXT = "text"
 CONF_NUMBER = "number"
 CONF_SELECT = "select"
 CONF_SWITCH = "switch"
+CONF_STRING = "string"
+CONF_MAX_LENGTH = "max_length"
+CONF_PLACEHOLDER = "placeholder"
+CONF_ONLY_FOR = "only_for"
+CONF_FIELD = "field"
+CONF_ON_STRING = "on_string"
 
 ENTITY_KINDS = (CONF_TEXT, CONF_NUMBER, CONF_SELECT, CONF_SWITCH)
 
@@ -66,11 +72,38 @@ def _entity_id_schema(kind):
     return cv.use_id(getattr(module, cls))
 
 
+# A free-text setting with no entity behind it: SettingsPage keeps the value in
+# PSRAM and in NVS itself. An ESPHome text entity costs a few hundred bytes of
+# static internal RAM, which this panel does not have to spare (see CLAUDE.md).
+_STRING_FIELD_SCHEMA = cv.Schema(
+    {
+        # Key used by the page, by string_value() and (hashed) by NVS: renaming
+        # it resets the setting.
+        cv.Required(CONF_STRING): cv.validate_id_name,
+        cv.Required(CONF_GROUP): cv.string,
+        cv.Required(CONF_LABEL): cv.string,
+        cv.Optional(CONF_HELP, default=""): cv.string,
+        cv.Optional(CONF_PLACEHOLDER, default=""): cv.string,
+        # In characters; 16 is StringSetting::MAX_CHARS.
+        cv.Optional(CONF_MAX_LENGTH, default=16): cv.int_range(min=1, max=16),
+        # Show the row only while entity picker `field` holds one of these domains.
+        cv.Optional(CONF_ONLY_FOR): cv.Schema(
+            {
+                cv.Required(CONF_FIELD): _entity_id_schema(CONF_TEXT),
+                cv.Required(CONF_DOMAIN): cv.ensure_list(cv.string_strict),
+            }
+        ),
+    }
+)
+
+
 def _field_schema(value):
+    if isinstance(value, dict) and CONF_STRING in value:
+        return _STRING_FIELD_SCHEMA(value)
     present = [k for k in ENTITY_KINDS if k in value] if isinstance(value, dict) else []
     if len(present) != 1:
         raise cv.Invalid(
-            f"Each settings field needs exactly one of: {', '.join(ENTITY_KINDS)}"
+            f"Each settings field needs exactly one of: {', '.join((*ENTITY_KINDS, CONF_STRING))}"
         )
     kind = present[0]
     schema = cv.Schema(
@@ -100,6 +133,8 @@ SETTINGS_SCHEMA = cv.Schema(
         cv.Optional(CONF_TITLE, default="ESP32 Dash"): cv.string,
         cv.Optional(CONF_USERNAME, default=""): cv.string,
         cv.Optional(CONF_PASSWORD, default=""): cv.sensitive(cv.string),
+        # Runs on the main loop with `key` after a `string:` field was changed.
+        cv.Optional(CONF_ON_STRING): cv.lambda_,
         cv.Required(CONF_FIELDS): cv.ensure_list(_field_schema),
     }
 ).extend(cv.COMPONENT_SCHEMA)
@@ -150,6 +185,9 @@ async def to_code(config):
     cg.add_global(
         cg.RawStatement('#include "esphome/components/calendar_json/climate_state.h"')
     )
+    cg.add_global(
+        cg.RawStatement('#include "esphome/components/calendar_json/tile_classes.h"')
+    )
     # Memory diagnostics (alloc_diag.h): start recording failed allocations
     # early in setup(); device.yaml logs the report on API connect.
     cg.add_global(
@@ -190,7 +228,34 @@ async def _settings_to_code(config):
     cg.add(var.set_title(config[CONF_TITLE]))
     cg.add(var.set_credentials(config[CONF_USERNAME], config[CONF_PASSWORD]))
 
+    if on_string := config.get(CONF_ON_STRING):
+        cg.add(
+            var.set_on_string(
+                await cg.process_lambda(
+                    on_string,
+                    [(cg.const_char_ptr, "key")],
+                    capture="",  # stored as a plain function pointer
+                    return_type=cg.void,
+                )
+            )
+        )
+
     for field in config[CONF_FIELDS]:
+        if CONF_STRING in field:
+            only_for = field.get(CONF_ONLY_FOR)
+            cg.add(
+                var.add_string_field(
+                    field[CONF_STRING],
+                    field[CONF_GROUP],
+                    field[CONF_LABEL],
+                    field[CONF_HELP],
+                    field[CONF_PLACEHOLDER],
+                    field[CONF_MAX_LENGTH],
+                    str(only_for[CONF_FIELD].id) if only_for else "",
+                    ",".join(only_for[CONF_DOMAIN]) if only_for else "",
+                )
+            )
+            continue
         kind = next(k for k in ENTITY_KINDS if k in field)
         entity = await cg.get_variable(field[kind])
         cg.add(

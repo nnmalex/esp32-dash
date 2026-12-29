@@ -120,6 +120,7 @@ Set these on the device's [settings page](#settings-page) (or seed them with sub
 | **Local Temperature Sensor** | Optional `sensor.*` to override the displayed temperature |
 | **Calendar 1/2/3 Entity** | Up to three `calendar.*` entities — events are merged and sorted on the home screen |
 | **Sensor Tile Slots 1–10** | Any HA entity; its state is shown as a tile on the home screen. Tiles are hidden when no entity is set. |
+| **Sensor Tile Text when On / Off** | For `binary_sensor.*` tiles only (the fields appear once one is chosen): your own text for each state, up to 16 characters, e.g. "Open" / "Closed". Left empty, the tile uses Home Assistant's wording for the sensor's device class, or "On" / "Off" |
 
 ### Weather background images
 
