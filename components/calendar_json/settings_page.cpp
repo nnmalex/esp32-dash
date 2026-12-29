@@ -9,6 +9,7 @@
 #include <cstring>
 
 #include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
 #ifdef USE_CAPTIVE_PORTAL
@@ -124,6 +125,8 @@ static const char *kind_name(SettingsPage::Kind kind) {
       return "select";
     case SettingsPage::Kind::SWITCH:
       return "switch";
+    case SettingsPage::Kind::STRING:
+      return "string";
   }
   return "";
 }
@@ -140,7 +143,38 @@ void SettingsPage::set_credentials(std::string username, std::string password) {
   }
 }
 
+void SettingsPage::add_string_field(const char *key, const char *group, const char *label, const char *help,
+                                    const char *placeholder, uint8_t max_length, const char *only_field,
+                                    const char *only_domains) {
+  PsramAllocator<StringSetting> alloc;
+  auto *s = new (alloc.allocate(1)) StringSetting{};
+  s->placeholder = placeholder;
+  s->max_length = max_length;
+  s->only_field = only_field;
+  s->only_domains = only_domains;
+  this->add_field(key, group, label, help, "", "", Kind::STRING, s);
+}
+
+const char *SettingsPage::string_value(const char *key) const {
+  for (const auto &f : this->fields_) {
+    if (f.kind == Kind::STRING && strcmp(f.key, key) == 0)
+      return static_cast<const StringSetting *>(f.entity)->value;
+  }
+  return "";
+}
+
 void SettingsPage::setup() {
+  for (const auto &f : this->fields_) {
+    if (f.kind != Kind::STRING)
+      continue;
+    auto *s = static_cast<StringSetting *>(f.entity);
+    s->pref = esphome::global_preferences->make_preference<StringSetting::Value>(
+        esphome::fnv1_hash(std::string("settings_page.") + f.key));
+    if (!s->pref.load(&s->value))
+      s->value[0] = '\0';
+    s->value[sizeof(s->value) - 1] = '\0';
+  }
+
   this->state_ready_ = xSemaphoreCreateBinary();
   if (this->state_ready_ == nullptr) {
     this->mark_failed();
@@ -396,6 +430,21 @@ std::string SettingsPage::validate_(const Field &field, std::string &value) cons
       }
       return "";
 #endif
+    case Kind::STRING: {
+      value = trim(value);
+      size_t chars = 0;
+      for (char c : value) {
+        if (static_cast<unsigned char>(c) < 0x20)
+          return "invalid character";
+        if ((c & 0xC0) != 0x80)  // not a UTF-8 continuation byte
+          chars++;
+      }
+      // The byte check only matters for malformed UTF-8.
+      if (chars > static_cast<const StringSetting *>(field.entity)->max_length ||
+          value.size() >= sizeof(StringSetting::Value))
+        return "too long";
+      return "";
+    }
     default:
       return "unsupported setting";
   }
@@ -436,6 +485,15 @@ void SettingsPage::apply_(const Field &field, const std::string &value) {
       break;
     }
 #endif
+    case Kind::STRING: {
+      auto *s = static_cast<StringSetting *>(field.entity);
+      memset(s->value, 0, sizeof(s->value));
+      memcpy(s->value, value.data(), std::min(value.size(), sizeof(s->value) - 1));
+      s->pref.save(&s->value);
+      if (this->on_string_ != nullptr)
+        this->on_string_(field.key);
+      break;
+    }
     default:
       break;
   }
@@ -511,6 +569,18 @@ std::string SettingsPage::build_state_json_() const {
         out += static_cast<esphome::switch_::Switch *>(f.entity)->state ? "true" : "false";
         break;
 #endif
+      case Kind::STRING: {
+        auto *s = static_cast<const StringSetting *>(f.entity);
+        json_escape(out, s->value);
+        out += ",\"max\":" + std::to_string(s->max_length);
+        out += ",\"placeholder\":";
+        json_escape(out, s->placeholder);
+        out += ",\"only_field\":";
+        json_escape(out, s->only_field);
+        out += ",\"only_domains\":";
+        json_escape(out, s->only_domains);
+        break;
+      }
       default:
         out += "null";
         break;

@@ -6,9 +6,12 @@
 #   weather_entity_select    — weather.* entity; drives condition, temperature.
 #   local_temp_entity_select — optional sensor.* entity whose state overrides
 #                              the weather entity's temperature reading.
-#   idle_sensor_entity_0..3  — four arbitrary HA entities; drive sensor tiles
+#   idle_sensor_entity_0..9  — ten arbitrary HA entities; drive sensor tiles
 #                              in the left pane. Tiles are hidden when the
-#                              entity slot is empty.
+#                              entity slot is empty. binary_sensor.* tiles
+#                              show text for on / off, set per tile on the
+#                              settings page (idle_sensor_on_N / _off_N in
+#                              device/web_settings.yaml).
 #
 # Weather background images:
 #   Set weather_bg_path to the HA /local/ path where condition images are
@@ -131,9 +134,11 @@ globals:
   - id: idle_sensor_icon_attr
     type: std::array<const char *, 10>
     initial_value: 'std::array<const char *, 10>{}'
-  - id: idle_sensor_icon_dc
-    type: std::array<const char *, 10>
-    initial_value: 'std::array<const char *, 10>{}'
+  # The device class also gives a binary sensor its default on / off wording
+  # (components/calendar_json/tile_classes.h).
+  - id: idle_sensor_class
+    type: std::array<const esp32_dash::TileClass *, 10>
+    initial_value: 'std::array<const esp32_dash::TileClass *, 10>{}'
 
   # Base (unscaled) unit from HA per tile; k-prefix applied at display time
   - id: idle_sensor_unit_base
@@ -1008,9 +1013,10 @@ script:
           ESP_LOGI("weather", "Feels-like sensor: subscribed to '%s'", entity.c_str());
 
   # ---------------------------------------------------------------------------
-  # idle_sensor_reformat: re-applies precision/k-scaling to the stored raw value
-  # for one tile. Called from each precision number's set_action so the display
-  # refreshes instantly when the user changes precision in HA.
+  # idle_sensor_reformat: redraws one tile's value, unit and icon from the stored
+  # raw state: precision/k-scaling for numbers, on / off text for binary sensors
+  # (the tile's text from the settings page, else the device class wording).
+  # Also run when the precision or the on / off text is changed there.
   # ---------------------------------------------------------------------------
   - id: idle_sensor_reformat
     parameters:
@@ -1028,6 +1034,10 @@ script:
                                     id(idle_sensor_unit_3),  id(idle_sensor_unit_4),  id(idle_sensor_unit_5),
                                     id(idle_sensor_unit_6),  id(idle_sensor_unit_7),  id(idle_sensor_unit_8),
                                     id(idle_sensor_unit_9) };
+          lv_obj_t *t_icons[]  = { id(idle_sensor_icon_0),  id(idle_sensor_icon_1),  id(idle_sensor_icon_2),
+                                    id(idle_sensor_icon_3),  id(idle_sensor_icon_4),  id(idle_sensor_icon_5),
+                                    id(idle_sensor_icon_6),  id(idle_sensor_icon_7),  id(idle_sensor_icon_8),
+                                    id(idle_sensor_icon_9) };
           esphome::number::Number *t_prec[] = {
                                     id(idle_sensor_prec_0), id(idle_sensor_prec_1), id(idle_sensor_prec_2),
                                     id(idle_sensor_prec_3), id(idle_sensor_prec_4), id(idle_sensor_prec_5),
@@ -1049,6 +1059,17 @@ script:
           std::string out          = raw;
           std::string unit_display = unit_base;
 
+          const bool on = raw == "on";
+          const bool binary = (on || raw == "off") && id(idle_sensor_subbed)[slot].rfind("binary_sensor.", 0) == 0;
+          const esp32_dash::TileClass *cls = id(idle_sensor_class)[slot];
+
+          // An explicit icon attribute wins, then the device class, then an eye.
+          const char *icon = id(idle_sensor_icon_attr)[slot];
+          if (icon == nullptr && cls != nullptr)
+            icon = binary && on && cls->icon_on != nullptr ? cls->icon_on : cls->icon;
+          if (id(idle_sensor_subbed)[slot].empty()) icon = "";  // tile not in use
+          lv_label_set_text(t_icons[slot], icon != nullptr ? icon : esp32_dash::TILE_ICON_FALLBACK);
+
           // HA's placeholder states are not values: show a dimmed dash rather
           // than "unavailable" in the 40 px value font.
           bool no_value = raw == "unavailable" || raw == "unknown";
@@ -1056,6 +1077,12 @@ script:
           if (no_value) {
             out = "\xe2\x80\x94";
             unit_display = "";
+          } else if (binary) {
+            char key[24];
+            snprintf(key, sizeof(key), "idle_sensor_%s_%d", on ? "on" : "off", slot);
+            out = id(settings_page).string_value(key);
+            if (out.empty() && cls != nullptr) out = on ? cls->text_on : cls->text_off;
+            if (out.empty()) out = on ? "On" : "Off";
           } else if (prec >= 0 && !raw.empty()) {
             char *ep; float val = strtof(raw.c_str(), &ep);
             if (ep != raw.c_str()) {
@@ -1174,7 +1201,7 @@ script:
             id(idle_sensor_raw)[slot] = "";
             id(idle_sensor_unit_base)[slot] = "";
             id(idle_sensor_icon_attr)[slot] = nullptr;
-            id(idle_sensor_icon_dc)[slot] = nullptr;
+            id(idle_sensor_class)[slot] = nullptr;
             id(pack_idle_tiles).execute();
             return;
           }
@@ -1201,7 +1228,7 @@ script:
           if (entity == id(idle_sensor_subbed)[slot]) return;
           id(idle_sensor_subbed)[slot] = entity;
           id(idle_sensor_icon_attr)[slot] = nullptr;
-          id(idle_sensor_icon_dc)[slot] = nullptr;
+          id(idle_sensor_class)[slot] = nullptr;
 
           id(idle_sensor_gen)[slot] += 1;
           int gen = id(idle_sensor_gen)[slot];
@@ -1237,42 +1264,19 @@ script:
                 id(idle_sensor_reformat).execute(slot);
               }));
 
-          // Shows the explicit icon if one mapped, else the device-class icon,
-          // else the eye fallback.
-          auto apply_icon = [icon_lbl, slot]() {
-            const char *ic = id(idle_sensor_icon_attr)[slot];
-            if (ic == nullptr) ic = id(idle_sensor_icon_dc)[slot];
-            lv_label_set_text(icon_lbl, ic != nullptr ? ic : "\U000F0208");
-          };
-
-          // device_class subscription — the usual source of a sensor's icon.
+          // device_class subscription — the usual source of a tile's icon, and of
+          // a binary sensor's on / off wording.
+          const bool binary = entity.rfind("binary_sensor.", 0) == 0;
           api->subscribe_home_assistant_state(entity, esphome::optional<std::string>("device_class"),
-              str_cb([gen, gen_ptr, slot, apply_icon](const std::string &dc) {
+              str_cb([gen, gen_ptr, slot, binary](const std::string &dc) {
                 if (gen != *gen_ptr) return;
-                static const char *const map[][2] = {
-                  {"temperature", "\U000F050F"},   {"humidity", "\U000F058E"},
-                  {"moisture", "\U000F058E"},      {"pressure", "\U000F029A"},
-                  {"atmospheric_pressure", "\U000F029A"},
-                  {"power", "\U000F140B"},         {"energy", "\U000F140B"},
-                  {"apparent_power", "\U000F140B"}, {"voltage", "\U000F0241"},
-                  {"current", "\U000F1480"},       {"frequency", "\U000F095B"},
-                  {"power_factor", "\U000F095B"},  {"carbon_dioxide", "\U000F07E4"},
-                  {"illuminance", "\U000F05A8"},   {"battery", "\U000F0079"},
-                  {"wind_speed", "\U000F059D"},    {"precipitation", "\U000F058C"},
-                  {"precipitation_intensity", "\U000F058C"}, {"water", "\U000F058C"},
-                  {"duration", "\U000F0150"},      {"timestamp", "\U000F0150"},
-                  {"distance", "\U000F046D"},      {"motion", "\U000F0D91"},
-                  {"occupancy", "\U000F0D91"},     {"presence", "\U000F0D91"},
-                };
-                const char *ic = nullptr;
-                for (auto &m : map) if (dc == m[0]) { ic = m[1]; break; }
-                id(idle_sensor_icon_dc)[slot] = ic;
-                apply_icon();
+                id(idle_sensor_class)[slot] = esp32_dash::find_tile_class(binary, dc.c_str());
+                id(idle_sensor_reformat).execute(slot);
               }));
 
           // Icon subscription — maps mdi:* attribute to compiled glyph codepoint
           api->subscribe_home_assistant_state(entity, esphome::optional<std::string>("icon"),
-              str_cb([gen, gen_ptr, slot, apply_icon](const std::string &icon_attr) {
+              str_cb([gen, gen_ptr, slot](const std::string &icon_attr) {
                 if (gen != *gen_ptr) return;
                 const char *ic;
                 if (icon_attr == "mdi:thermometer" ||
@@ -1341,7 +1345,7 @@ script:
                   ic = nullptr;  // unmapped: let device_class decide
                 }
                 id(idle_sensor_icon_attr)[slot] = ic;
-                apply_icon();
+                id(idle_sensor_reformat).execute(slot);
               }));
 
           ESP_LOGI("idle_sensors", "Tile %d: subscribed to '%s'", slot, entity.c_str());

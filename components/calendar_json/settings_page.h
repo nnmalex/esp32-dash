@@ -19,6 +19,7 @@
 
 #include "esphome/components/web_server_base/web_server_base.h"
 #include "esphome/core/component.h"
+#include "esphome/core/preferences.h"
 
 #ifdef USE_NUMBER
 #include "esphome/components/number/number.h"
@@ -100,6 +101,21 @@ class EntityListScanner {
   bool truncated_{false};
 };
 
+/// A free-text setting (`string:` field) owned by the settings page: no entity,
+/// so no static internal RAM. Allocated in PSRAM, saved to NVS on change. The
+/// value is only touched on the main loop; the rest is immutable after setup.
+struct StringSetting {
+  static constexpr size_t MAX_CHARS = 16;
+  using Value = char[MAX_CHARS * 4 + 1];  ///< UTF-8, NUL-terminated; the NVS blob
+
+  Value value;
+  uint8_t max_length;        ///< in characters
+  const char *placeholder;
+  const char *only_field;    ///< key of the entity picker this row depends on; "" = always shown
+  const char *only_domains;  ///< comma-separated domains it is shown for
+  esphome::ESPPreferenceObject pref;
+};
+
 /// Device-hosted settings page (http://<device>/).
 ///
 /// The settings are ordinary template text/number/select/switch entities,
@@ -115,7 +131,7 @@ class EntityListScanner {
 /// and the entity list is fetched and parsed on the main loop.
 class SettingsPage : public esphome::Component, public AsyncWebHandler {
  public:
-  enum class Kind : uint8_t { TEXT, NUMBER, SELECT, SWITCH };
+  enum class Kind : uint8_t { TEXT, NUMBER, SELECT, SWITCH, STRING };
 
   struct Field {
     const char *key;      ///< stable identifier used by the page (the entity's YAML id)
@@ -125,7 +141,7 @@ class SettingsPage : public esphome::Component, public AsyncWebHandler {
     const char *domains;  ///< entity pickers: comma-separated HA domains; "" = any domain
     const char *unit;     ///< numbers: unit shown next to the value
     Kind kind;
-    void *entity;
+    void *entity;  ///< the ESPHome entity, or the StringSetting for STRING
   };
 
   explicit SettingsPage(esphome::web_server_base::WebServerBase *base) : base_(base) {}
@@ -146,6 +162,12 @@ class SettingsPage : public esphome::Component, public AsyncWebHandler {
                  const char *unit, Kind kind, void *entity) {
     this->fields_.push_back(Field{key, group, label, help, domains, unit, kind, entity});
   }
+
+  void add_string_field(const char *key, const char *group, const char *label, const char *help,
+                        const char *placeholder, uint8_t max_length, const char *only_field, const char *only_domains);
+  void set_on_string(void (*f)(const char *key)) { this->on_string_ = f; }
+  /// Value of a `string:` field; "" when unset or unknown. Main loop only.
+  const char *string_value(const char *key) const;
 
   // AsyncWebHandler (httpd task)
   bool canHandle(AsyncWebServerRequest *request) const override;
@@ -176,6 +198,7 @@ class SettingsPage : public esphome::Component, public AsyncWebHandler {
   std::string auth_header_;  ///< expected "Basic ..." value; empty = no authentication
   std::function<std::string()> base_url_;
   std::function<std::string()> token_;
+  void (*on_string_)(const char *key){nullptr};
   std::vector<Field> fields_;  ///< filled before setup(), read-only afterwards
 
   std::mutex lock_;  ///< guards everything below that both tasks touch

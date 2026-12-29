@@ -53,6 +53,7 @@ components/
                         # bilinear resampler (ImageDecoder::resample) for JPEG and PNG
   calendar_json/        # shared C++ for calendar + forecast: JSON parser, event-line and
                         # date helpers (calendar_json.h), weather_icons.h,
+                        # tile_classes.h (home tile icons, binary sensor wording),
                         # http_worker.* (background HTTP, see "Background HTTP") and
                         # settings_page.* (device settings page, see "Settings page")
   gsl3680/              # vendored touch driver (see its README.md)
@@ -144,7 +145,7 @@ Five LVGL pages defined across several files (`device/lvgl.yaml` + `device/navba
     arc, and `addon/speaker_group.yaml` were removed. Volume is controlled from
     HA, not the panel.
 - **`idle_page`** (Phase 4b complete) — two-pane layout
-  - Left 800px: weather background image (`fit: cover`, darkened in its pixels on download — there is no overlay object); clock+date top-left (refreshed by `ha_time` `on_time: seconds: 0`, not a free-running interval); condition+temp top-right (condition ids mapped to display names); two columns of 5 sensor tiles each (left col x=0..389 = tiles 0-4, right col x=400..789 = tiles 5-9; hidden when entity not configured; each tile keeps its fixed row, so empty slots stay as deliberate gaps — `pack_idle_tiles` pins the rows). Tile icons come from the entity's `icon` attribute, else its `device_class`; `unavailable`/`unknown` show a dimmed "—"; the k-prefix applies only to SI units (W, Wh, V, A, Hz, g, m…)
+  - Left 800px: weather background image (`fit: cover`, darkened in its pixels on download — there is no overlay object); clock+date top-left (refreshed by `ha_time` `on_time: seconds: 0`, not a free-running interval); condition+temp top-right (condition ids mapped to display names); two columns of 5 sensor tiles each (left col x=0..389 = tiles 0-4, right col x=400..789 = tiles 5-9; hidden when entity not configured; each tile keeps its fixed row, so empty slots stay as deliberate gaps — `pack_idle_tiles` pins the rows). Tile icons come from the entity's `icon` attribute, else its `device_class`; `binary_sensor.*` tiles show the slot's on / off text from the settings page (`idle_sensor_on_N` / `idle_sensor_off_N`), else the device class wording and on/off icon pair from `tile_classes.h`; `unavailable`/`unknown` show a dimmed "—"; the k-prefix applies only to SI units (W, Wh, V, A, Hz, g, m…)
   - Right 480px: merged calendar agenda (today+tomorrow from all 3 calendars, sorted) — 5 agenda slots (`idle_agenda_slot_0..4`) plus an `idle_agenda_empty` state. Includes events still running from earlier days and multi-day all-day events. Ended timed events stay greyed out for the "Agenda: Past Event Lookback" number (`agenda_lookback`, default 120 min), then drop off
 - **`calendar_page`** (Phase 4c complete) — 5-day week grid view
   - Header (y=0..60): 5 day-column labels (day name + date, month on the first column and on the 1st), highlighted today, chevron prev/next nav (offset -1..+2). Entering the view resets to today and scrolls the current time ~1/3 down (`scroll_calendar_to_now`); paging keeps the scroll position
@@ -292,6 +293,13 @@ under `calendar_json: settings:`.
   `device/web_settings.yaml` (`text:` / `number:` / `select:` / `switch:` plus
   `group`, `label`, optional `help`, `domain` (entity pickers) and
   `unit_of_measurement`). The page is generic; no HTML changes needed.
+- **`string:` fields** are free text with no entity: the page keeps the value in
+  PSRAM and saves it to NVS itself (`StringSetting`, NVS key = hash of the field
+  key, so do not rename keys). Use one instead of a template text entity when
+  only a lambda reads the value, because entities cost static internal RAM (see
+  Gotchas). Read with `id(settings_page).string_value("<key>")` on the main loop;
+  `on_string:` runs there after a change. `only_for: {field, domain}` shows the
+  row only while that entity picker holds an entity of one of those domains.
 - Entity pickers (`text:` fields) are filled from HA's `GET /api/states`, fetched
   through `HttpWorker` with `ha_token` when the page asks
   (`/settings/entities`, cached 5 min, `?refresh=1` forces it). HA rejects the

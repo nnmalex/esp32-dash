@@ -29,6 +29,7 @@ main{padding:16px 0 48px}
 section{background:var(--card);border:1px solid var(--line);border-radius:12px;margin-bottom:16px}
 h2{font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0;padding:12px 16px 4px}
 .row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:4px 16px;align-items:start;padding:10px 16px;border-top:1px solid var(--line)}
+.row[hidden]{display:none}
 section .row:first-of-type{border-top:0}
 .row label{padding-top:6px;font-weight:500}
 .ctl{display:flex;flex-direction:column;gap:3px;min-width:0}
@@ -80,6 +81,7 @@ const pickers = [];       // {input, hint, domains, refresh()}
 let haystack = [];        // lowercased "id name" per entity, parallel to entities
 const MAX_SUGGEST = 60;
 const controls = new Map(); // key -> {set(value)}
+const conditional = [];     // {row, input, domains}: rows shown only for some entity domains
 
 function showMsg(text, isErr) {
   const m = $("#msg");
@@ -144,7 +146,12 @@ function suggest(q, domains) {
   return hits.map((h) => entities[h[1]]);
 }
 
+function updateRows() {
+  for (const c of conditional) c.row.hidden = !c.domains.includes(c.input.value.trim().split(".")[0]);
+}
+
 function updateHint(p) {
+  updateRows();
   const v = p.input.value.trim();
   const h = p.hint;
   h.className = "hint";
@@ -263,6 +270,21 @@ function selectControl(f, st) {
   return [el("div", { className: "line" }, [sel, st])];
 }
 
+function stringControl(f, st) {
+  const input = el("input", { type: "text", value: f.value, maxLength: f.max, placeholder: f.placeholder, autocomplete: "off" });
+  let saved = f.value;
+  input.addEventListener("change", () => {
+    const v = input.value.trim();
+    input.value = v;
+    if (v === saved) return;
+    const prev = saved; saved = v;
+    save(f.key, v, st, () => { saved = prev; input.value = prev; });
+  });
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") input.blur(); });
+  controls.set(f.key, { set(v) { if (document.activeElement !== input) { input.value = v; saved = v; } } });
+  return [el("div", { className: "line" }, [input, st])];
+}
+
 function switchControl(f, st) {
   const cb = el("input", { type: "checkbox", checked: !!f.value });
   cb.addEventListener("change", () => save(f.key, cb.checked ? "true" : "false", st, () => { cb.checked = !cb.checked; }));
@@ -284,15 +306,21 @@ function render(state) {
     }
     const id = "f_" + f.key;
     const st = el("span", { className: "st", role: "status" });
-    const build = { entity: entityControl, number: numberControl, select: selectControl, switch: switchControl }[f.kind];
+    const build = { entity: entityControl, number: numberControl, select: selectControl, switch: switchControl, string: stringControl }[f.kind];
     if (!build) continue;
     const parts = build(f, st);
     const first = parts[0].querySelector("input,select");
     if (first) first.id = id;
     const ctl = el("div", { className: "ctl" }, parts);
     if (f.help) ctl.appendChild(el("div", { className: "hint", text: f.help }));
-    groups.get(f.group).appendChild(el("div", { className: "row" }, [el("label", { htmlFor: id, text: f.label }), ctl]));
+    const row = el("div", { className: "row" }, [el("label", { htmlFor: id, text: f.label }), ctl]);
+    groups.get(f.group).appendChild(row);
+    if (f.only_field) {
+      const input = document.getElementById("f_" + f.only_field);
+      if (input) conditional.push({ row, input, domains: f.only_domains.split(",") });
+    }
   }
+  updateRows();
   if (!state.token) showMsg("No ha_token is set in the firmware, so entity lists cannot be loaded from Home Assistant. Entity ids can still be typed in.", false);
 }
 
