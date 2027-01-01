@@ -115,6 +115,19 @@ static std::string base64(const std::string &in) {
   return out;
 }
 
+/// True when `item` is one of the comma-separated entries of `list`.
+static bool list_contains(const char *list, const char *item) {
+  const size_t len = strlen(item);
+  for (const char *p = list; p != nullptr && *p != '\0';) {
+    const char *end = strchr(p, ',');
+    const size_t n = end != nullptr ? (size_t) (end - p) : strlen(p);
+    if (n == len && strncmp(p, item, n) == 0)
+      return true;
+    p = end != nullptr ? end + 1 : nullptr;
+  }
+  return false;
+}
+
 static const char *kind_name(SettingsPage::Kind kind) {
   switch (kind) {
     case SettingsPage::Kind::TEXT:
@@ -145,14 +158,42 @@ void SettingsPage::set_credentials(std::string username, std::string password) {
 
 void SettingsPage::add_string_field(const char *key, const char *group, const char *label, const char *help,
                                     const char *placeholder, uint8_t max_length, const char *only_field,
-                                    const char *only_domains) {
+                                    const char *only_domains, const char *domains, const char *options,
+                                    const char *initial) {
   PsramAllocator<StringSetting> alloc;
   auto *s = new (alloc.allocate(1)) StringSetting{};
   s->placeholder = placeholder;
   s->max_length = max_length;
   s->only_field = only_field;
   s->only_domains = only_domains;
-  this->add_field(key, group, label, help, "", "", Kind::STRING, s);
+  s->domains = domains;
+  s->options = options;
+  s->initial = initial;
+  this->add_field(key, group, label, help, domains, "", Kind::STRING, s);
+}
+
+void StringSetting::load(uint32_t hash) {
+  auto *prefs = esphome::global_preferences;
+  bool ok;
+  if (this->is_entity()) {
+    this->pref = prefs->make_preference<EntityValue>(hash);
+    ok = this->pref.load(reinterpret_cast<EntityValue *>(this->value));
+  } else {
+    this->pref = prefs->make_preference<TextValue>(hash);
+    ok = this->pref.load(reinterpret_cast<TextValue *>(this->value));
+  }
+  this->value[this->capacity() - 1] = '\0';
+  // Nothing saved, or a choice this firmware no longer offers.
+  if (!ok || (this->is_choice() && !list_contains(this->options, this->value)))
+    snprintf(this->value, this->capacity(), "%s", this->initial);
+}
+
+void StringSetting::save() {
+  if (this->is_entity()) {
+    this->pref.save(reinterpret_cast<const EntityValue *>(this->value));
+  } else {
+    this->pref.save(reinterpret_cast<const TextValue *>(this->value));
+  }
 }
 
 const char *SettingsPage::string_value(const char *key) const {
@@ -167,12 +208,7 @@ void SettingsPage::setup() {
   for (const auto &f : this->fields_) {
     if (f.kind != Kind::STRING)
       continue;
-    auto *s = static_cast<StringSetting *>(f.entity);
-    s->pref = esphome::global_preferences->make_preference<StringSetting::Value>(
-        esphome::fnv1_hash(std::string("settings_page.") + f.key));
-    if (!s->pref.load(&s->value))
-      s->value[0] = '\0';
-    s->value[sizeof(s->value) - 1] = '\0';
+    static_cast<StringSetting *>(f.entity)->load(esphome::fnv1_hash(std::string("settings_page.") + f.key));
   }
 
   this->state_ready_ = xSemaphoreCreateBinary();
@@ -432,6 +468,9 @@ std::string SettingsPage::validate_(const Field &field, std::string &value) cons
 #endif
     case Kind::STRING: {
       value = trim(value);
+      const auto *s = static_cast<const StringSetting *>(field.entity);
+      if (s->is_choice())
+        return list_contains(s->options, value.c_str()) ? "" : "unknown option";
       size_t chars = 0;
       for (char c : value) {
         if (static_cast<unsigned char>(c) < 0x20)
@@ -440,8 +479,7 @@ std::string SettingsPage::validate_(const Field &field, std::string &value) cons
           chars++;
       }
       // The byte check only matters for malformed UTF-8.
-      if (chars > static_cast<const StringSetting *>(field.entity)->max_length ||
-          value.size() >= sizeof(StringSetting::Value))
+      if (chars > s->max_length || value.size() >= s->capacity())
         return "too long";
       return "";
     }
@@ -488,8 +526,8 @@ void SettingsPage::apply_(const Field &field, const std::string &value) {
     case Kind::STRING: {
       auto *s = static_cast<StringSetting *>(field.entity);
       memset(s->value, 0, sizeof(s->value));
-      memcpy(s->value, value.data(), std::min(value.size(), sizeof(s->value) - 1));
-      s->pref.save(&s->value);
+      memcpy(s->value, value.data(), std::min(value.size(), s->capacity() - 1));
+      s->save();
       if (this->on_string_ != nullptr)
         this->on_string_(field.key);
       break;
@@ -521,7 +559,17 @@ std::string SettingsPage::build_state_json_() const {
     out += ",\"help\":";
     json_escape(out, f.help);
     out += ",\"kind\":";
-    json_escape(out, kind_name(f.kind));
+    const char *kind = kind_name(f.kind);
+    if (f.kind == Kind::STRING) {
+      // The page's own controls for entity pickers and dropdowns apply as is.
+      auto *s = static_cast<const StringSetting *>(f.entity);
+      if (s->is_entity()) {
+        kind = "entity";
+      } else if (s->is_choice()) {
+        kind = "select";
+      }
+    }
+    json_escape(out, kind);
     out += ",\"value\":";
     switch (f.kind) {
 #ifdef USE_TEXT
@@ -579,6 +627,17 @@ std::string SettingsPage::build_state_json_() const {
         json_escape(out, s->only_field);
         out += ",\"only_domains\":";
         json_escape(out, s->only_domains);
+        out += ",\"domains\":";
+        json_escape(out, s->domains);
+        out += ",\"options\":[";
+        for (const char *p = s->options; p != nullptr && *p != '\0';) {
+          const char *end = strchr(p, ',');
+          json_escape(out, p, end != nullptr ? (size_t) (end - p) : strlen(p));
+          if (end != nullptr)
+            out += ',';
+          p = end != nullptr ? end + 1 : nullptr;
+        }
+        out += ']';
         break;
       }
       default:

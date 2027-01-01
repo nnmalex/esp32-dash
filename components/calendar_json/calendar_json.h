@@ -542,6 +542,27 @@ inline int64_t days_from_civil(int y, int m, int d) {
   return era * 146097 + doe - 719468;
 }
 
+/** "2026-10-04T12:34:56.789+01:00" (fraction and offset optional, no offset =
+ *  UTC) to Unix time; 0 when it is not a timestamp. */
+inline int64_t parse_iso_utc(const char *s) {
+  int yr, mo, dy, hr, mn, sc, n = 0;
+  if (sscanf(s, "%d-%d-%dT%d:%d:%d%n", &yr, &mo, &dy, &hr, &mn, &sc, &n) != 6)
+    return 0;
+  const char *p = s + n;
+  if (*p == '.') {
+    p++;
+    while (*p >= '0' && *p <= '9')
+      p++;
+  }
+  int offset = 0;
+  if (*p == '+' || *p == '-') {
+    int oh = 0, om = 0;
+    sscanf(p + 1, "%d:%d", &oh, &om);
+    offset = (oh * 3600 + om * 60) * (*p == '-' ? -1 : 1);
+  }
+  return days_from_civil(yr, mo, dy) * 86400LL + hr * 3600 + mn * 60 + sc - offset;
+}
+
 /** Inverse of days_from_civil. */
 inline void civil_from_days(int64_t z, int &y, int &m, int &d) {
   z += 719468;

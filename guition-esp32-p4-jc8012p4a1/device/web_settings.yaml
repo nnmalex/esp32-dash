@@ -18,9 +18,10 @@
 # network).
 #
 # To add a setting: declare the entity with `internal: true`, then list it
-# below. Field order is page order; `group` makes the sections. Free text that
-# only a lambda reads can be a `string:` field instead: no entity, the page
-# stores it itself; read it with id(settings_page).string_value("<key>").
+# below. Field order is page order; `group` makes the sections. A value that only
+# a lambda reads can be a `string:` field instead (free text, a dropdown with
+# `options:`, or an HA entity picker with `domain:`): no entity, the page stores
+# it itself; read it with id(settings_page).string_value("<key>").
 # =============================================================================
 
 substitutions:
@@ -40,6 +41,10 @@ calendar_json:
     on_string: !lambda |-
       if (strncmp(key, "idle_sensor_", 12) == 0)
         id(idle_sensor_reformat).execute(atoi(strrchr(key, '_') + 1));
+      else if (strncmp(key, "climate_boost_sensor_", 21) == 0)
+        id(subscribe_climate_boost).execute(atoi(key + 21));
+      else if (strcmp(key, "climate_boost_level") == 0)
+        for (int i = 0; i < 8; i++) id(render_climate_card).execute(i);
     fields:
       - text: media_player_entity
         group: "Music"
@@ -441,6 +446,75 @@ calendar_json:
         group: "Climate"
         label: "Thermostat 8 switch 3"
         domain: [switch, input_boolean]
+      - string: climate_boost_level
+        group: "Climate boost"
+        label: "Boost level"
+        help: "For rooms run by the Smart Heating Control integration. Boost holds the room at this level; set the level's temperature in the integration."
+        options: [home, sleep, eco, away, comfort, activity]
+        default: comfort
+      - string: climate_boost_duration
+        group: "Climate boost"
+        label: "Boost time"
+        help: "How long a boost lasts. Applies from the next one you start."
+        options: ["15 min", "30 min", "45 min", "1 hour", "1.5 hours", "2 hours", "3 hours", "4 hours", "6 hours", "8 hours", "12 hours"]
+        default: "1 hour"
+      - string: climate_boost_sensor_0
+        group: "Climate boost"
+        label: "Thermostat 1 room"
+        help: "The room's \"Manual change\" sensor from Smart Heating Control. Adds a Boost button to the card. Empty hides it."
+        domain: [binary_sensor]
+        only_for:
+          field: climate_entity_select_0
+          domain: [climate]
+      - string: climate_boost_sensor_1
+        group: "Climate boost"
+        label: "Thermostat 2 room"
+        domain: [binary_sensor]
+        only_for:
+          field: climate_entity_select_1
+          domain: [climate]
+      - string: climate_boost_sensor_2
+        group: "Climate boost"
+        label: "Thermostat 3 room"
+        domain: [binary_sensor]
+        only_for:
+          field: climate_entity_select_2
+          domain: [climate]
+      - string: climate_boost_sensor_3
+        group: "Climate boost"
+        label: "Thermostat 4 room"
+        domain: [binary_sensor]
+        only_for:
+          field: climate_entity_select_3
+          domain: [climate]
+      - string: climate_boost_sensor_4
+        group: "Climate boost"
+        label: "Thermostat 5 room"
+        domain: [binary_sensor]
+        only_for:
+          field: climate_entity_select_4
+          domain: [climate]
+      - string: climate_boost_sensor_5
+        group: "Climate boost"
+        label: "Thermostat 6 room"
+        domain: [binary_sensor]
+        only_for:
+          field: climate_entity_select_5
+          domain: [climate]
+      - string: climate_boost_sensor_6
+        group: "Climate boost"
+        label: "Thermostat 7 room"
+        domain: [binary_sensor]
+        only_for:
+          field: climate_entity_select_6
+          domain: [climate]
+      - string: climate_boost_sensor_7
+        group: "Climate boost"
+        label: "Thermostat 8 room"
+        domain: [binary_sensor]
+        only_for:
+          field: climate_entity_select_7
+          domain: [climate]
       - text: climate_button_select_0
         group: "Climate buttons"
         label: "Button 1"

@@ -35,6 +35,8 @@ CONF_PLACEHOLDER = "placeholder"
 CONF_ONLY_FOR = "only_for"
 CONF_FIELD = "field"
 CONF_ON_STRING = "on_string"
+CONF_OPTIONS = "options"
+CONF_DEFAULT = "default"
 
 ENTITY_KINDS = (CONF_TEXT, CONF_NUMBER, CONF_SELECT, CONF_SWITCH)
 
@@ -72,10 +74,30 @@ def _entity_id_schema(kind):
     return cv.use_id(getattr(module, cls))
 
 
-# A free-text setting with no entity behind it: SettingsPage keeps the value in
+def _string_option(value):
+    value = cv.string_strict(value)
+    # Options are stored comma-separated; 16 is StringSetting::MAX_CHARS.
+    if not value or "," in value or len(value) > 16:
+        raise cv.Invalid("Options must be 1 to 16 characters, without commas")
+    return value
+
+
+def _validate_string_field(config):
+    options, domains = config[CONF_OPTIONS], config[CONF_DOMAIN]
+    if options and domains:
+        raise cv.Invalid("Use either options or domain, not both")
+    if options and config[CONF_DEFAULT] not in options:
+        raise cv.Invalid("default must be one of the options", path=[CONF_DEFAULT])
+    if domains:
+        config[CONF_MAX_LENGTH] = 100  # StringSetting::MAX_ENTITY_ID
+    return config
+
+
+# A setting with no ESPHome entity behind it (free text; a dropdown with
+# `options`; an HA entity picker with `domain`): SettingsPage keeps the value in
 # PSRAM and in NVS itself. An ESPHome text entity costs a few hundred bytes of
 # static internal RAM, which this panel does not have to spare (see CLAUDE.md).
-_STRING_FIELD_SCHEMA = cv.Schema(
+_STRING_FIELD_SCHEMA = cv.All(cv.Schema(
     {
         # Key used by the page, by string_value() and (hashed) by NVS: renaming
         # it resets the setting.
@@ -93,8 +115,12 @@ _STRING_FIELD_SCHEMA = cv.Schema(
                 cv.Required(CONF_DOMAIN): cv.ensure_list(cv.string_strict),
             }
         ),
+        cv.Optional(CONF_DOMAIN, default=[]): cv.ensure_list(cv.string_strict),
+        cv.Optional(CONF_OPTIONS, default=[]): cv.ensure_list(_string_option),
+        # Value until one is saved on the page.
+        cv.Optional(CONF_DEFAULT, default=""): cv.string,
     }
-)
+), _validate_string_field)
 
 
 def _field_schema(value):
@@ -253,6 +279,9 @@ async def _settings_to_code(config):
                     field[CONF_MAX_LENGTH],
                     str(only_for[CONF_FIELD].id) if only_for else "",
                     ",".join(only_for[CONF_DOMAIN]) if only_for else "",
+                    ",".join(field[CONF_DOMAIN]),
+                    ",".join(field[CONF_OPTIONS]),
+                    field[CONF_DEFAULT],
                 )
             )
             continue

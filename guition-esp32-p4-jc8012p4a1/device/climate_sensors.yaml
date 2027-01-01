@@ -21,6 +21,13 @@
 # preset_mode (shown in the status line only). HA forwards attributes as
 # str(value): numbers arrive as "21.5" and a missing value as "None".
 #
+# Boost (Smart Heating Control integration, domain advanced_climate): the string
+# settings climate_boost_sensor_0..7 hold each room's "Manual change" binary
+# sensor, climate_boost_level / climate_boost_duration what a boost does. The
+# integration has no boost entity: a tap calls advanced_climate.set_override (or
+# clear_override while boosting), which finds the room from that sensor, and the
+# sensor's `until` / `preset` attributes give the countdown.
+#
 # Taps call HA actions over the native API (homeassistant.action), like the
 # music controls, so they need "Allow the device to perform Home Assistant
 # actions" enabled on the device in HA. The +/− buttons only move a pending
@@ -755,6 +762,72 @@ script:
                    slot / 3 + 1, slot % 3 + 1, entity.c_str());
 
   # ---------------------------------------------------------------------------
+  # subscribe_climate_boost: (re)binds card N's Boost chip to the room's
+  # "Manual change" sensor.
+  # ---------------------------------------------------------------------------
+  - id: subscribe_climate_boost
+    parameters:
+      slot: int
+    mode: restart
+    then:
+      - lambda: |-
+          if (slot < 0 || slot > 7) return;
+          auto *c = id(clim);
+          char key[32];
+          snprintf(key, sizeof(key), "climate_boost_sensor_%d", slot);
+          std::string entity = id(settings_page).string_value(key);
+          if (!entity.empty() && entity.rfind("binary_sensor.", 0) != 0) {
+            ESP_LOGW("climate", "Thermostat %d boost: '%s' must be a binary_sensor", slot + 1, entity.c_str());
+            entity.clear();
+          }
+          if (entity != c->boost_sensor[slot]) {
+            c->boost_sensor[slot] = entity;
+            c->boost_state[slot] = "";
+            c->boost_level[slot] = "";
+            c->boost_until[slot] = 0;
+          }
+          id(layout_climate_page).execute();
+          id(render_climate_card).execute(slot);
+
+          if (entity.empty()) {
+            c->boost_subbed[slot] = "";
+            c->boost_gen[slot] += 1;
+            return;
+          }
+          if (esphome::api::global_api_server == nullptr) return;
+          if (entity == c->boost_subbed[slot]) return;
+          c->boost_subbed[slot] = entity;
+
+          const int gen = ++c->boost_gen[slot];
+          auto sub = [&](const char *attr, void (*fn)(int, const std::string &)) {
+            esphome::api::global_api_server->subscribe_home_assistant_state(entity,
+                attr == nullptr ? esphome::optional<std::string>()
+                                : esphome::optional<std::string>(attr),
+                std::function<void(const std::string &)>([gen, slot, fn](const std::string &v) {
+                  if (gen != id(clim)->boost_gen[slot]) return;
+                  fn(slot, v);
+                  id(render_climate_card).execute(slot);
+                }));
+          };
+          sub(nullptr, [](int n, const std::string &v) {
+            id(clim)->boost_state[n] = v;
+            // HA drops the attributes with the manual change but does not push
+            // their removal. New ones follow the next "on".
+            if (v != "on") {
+              id(clim)->boost_level[n] = "";
+              id(clim)->boost_until[n] = 0;
+            }
+          });
+          sub("preset", [](int n, const std::string &v) {
+            id(clim)->boost_level[n] = (v == "None") ? "" : v;
+          });
+          sub("until", [](int n, const std::string &v) {
+            id(clim)->boost_until[n] = esp32_dash::calendar_json::parse_iso_utc(v.c_str());
+          });
+
+          ESP_LOGI("climate", "Thermostat %d boost: subscribed to '%s'", slot + 1, entity.c_str());
+
+  # ---------------------------------------------------------------------------
   # subscribe_climate_button: (re)binds button slot N to its entity.
   # ---------------------------------------------------------------------------
   - id: subscribe_climate_button
@@ -931,6 +1004,32 @@ script:
                    action.c_str(), entity.c_str());
           id(ha_entity_action).execute(action, entity);
 
+  # Boost chip: starts a boost, or ends the one that is running. Another manual
+  # change in the room (e.g. from −/+) is replaced by the boost.
+  - id: climate_boost_pressed
+    parameters:
+      slot: int
+    mode: queued
+    max_runs: 10
+    then:
+      - lambda: |-
+          if (slot < 0 || slot > 7 || id(clim)->boost_sensor[slot].empty()) return;
+          const std::string &entity = id(clim)->boost_sensor[slot];
+          const std::string level = id(settings_page).string_value("climate_boost_level");
+          if (id(clim)->boost_state[slot] == "on" && id(clim)->boost_level[slot] == level) {
+            ESP_LOGI("climate", "Thermostat %d: end boost", slot + 1);
+            id(ha_entity_action).execute("advanced_climate.clear_override", entity);
+            return;
+          }
+          // "45 min" / "1.5 hours" → hours (the action takes 0.25 to 72)
+          const char *d = id(settings_page).string_value("climate_boost_duration");
+          char *unit = nullptr;
+          float hours = strtof(d, &unit);
+          if (strstr(unit, "min") != nullptr) hours /= 60.0f;
+          if (hours < 0.25f) hours = 1.0f;
+          ESP_LOGI("climate", "Thermostat %d: boost to %s for %.2f h", slot + 1, level.c_str(), hours);
+          id(climate_set_override).execute(entity, level, hours);
+
   # Button row: the action depends on the entity's domain.
   - id: climate_button_pressed
     parameters:
@@ -992,6 +1091,27 @@ script:
             - lambda: |-
                 if (!id(actions_prompt_acked)) lv_obj_clear_flag(id(actions_prompt), LV_OBJ_FLAG_HIDDEN);
 
+  - id: climate_set_override
+    parameters:
+      entity: string
+      level: string
+      hours: float
+    mode: queued
+    max_runs: 10
+    then:
+      - homeassistant.action:
+          action: advanced_climate.set_override
+          data:
+            entity_id: !lambda 'return entity;'
+            preset: !lambda 'return level;'
+            duration_hours: !lambda |-
+              char buf[16];
+              snprintf(buf, sizeof(buf), "%.2f", hours);
+              return std::string(buf);
+          on_error:
+            - lambda: |-
+                if (!id(actions_prompt_acked)) lv_obj_clear_flag(id(actions_prompt), LV_OBJ_FLAG_HIDDEN);
+
   # ---------------------------------------------------------------------------
   # climate_pending_tick: sends a settled +/− target, expires unconfirmed ones.
   # ---------------------------------------------------------------------------
@@ -1039,6 +1159,12 @@ interval:
               return false;
           then:
             - script.execute: climate_pending_tick
+  # Boost countdown (shown in minutes).
+  - interval: 10s
+    then:
+      - lambda: |-
+          for (int i = 0; i < 8; i++)
+            if (id(clim)->boost_until[i] != 0) id(render_climate_card).execute(i);
 
 
 # Re-subscribe after HA reconnect (merged with the api block in device.yaml).
@@ -1047,4 +1173,5 @@ api:
     - lambda: |-
         for (int i = 0; i < 8; i++) id(subscribe_climate).execute(i);
         for (int i = 0; i < 24; i++) id(subscribe_climate_switch).execute(i);
+        for (int i = 0; i < 8; i++) id(subscribe_climate_boost).execute(i);
         for (int i = 0; i < 6; i++) id(subscribe_climate_button).execute(i);

@@ -19,6 +19,8 @@
 #   current temperature, centred (70 px)            [40 px]
 #   TARGET                                          [no caption]
 #   [−]  22.5°  [+]      (range "20–24°" in heat_cool, no +/−)  [smaller]
+#   [Boost · 42 min]  first chip, when the card has a Smart Heating Control
+#                     sensor; orange with the time left while boosting
 #   switches  [Towel rail] [Fan]  up to 3 switch / input_boolean chips per
 #                                 card, chosen on the settings page; sized to
 #                                 their text (wrapping, never cut off), blue
@@ -273,6 +275,17 @@ script:
             lv_obj_set_style_pad_top(sws, 6, 0);
             lv_obj_add_flag(sws, LV_OBJ_FLAG_HIDDEN);
             id(clim_sw_box)[s] = sws;
+            // Boost chip, first in the same box (shown by layout_climate_page).
+            lv_obj_t *bo = button(sws, LV_SIZE_CONTENT, LV_SIZE_CONTENT, 24);
+            lv_obj_set_style_min_height(bo, 48, 0);
+            lv_obj_set_style_pad_hor(bo, 18, 0);
+            lv_obj_set_style_pad_ver(bo, 8, 0);
+            lv_obj_center(label(bo, f_small, 0xBBBBBB));
+            lv_obj_add_flag(bo, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_event_cb(bo, [](lv_event_t *e) {
+              id(climate_boost_pressed).execute((int) (intptr_t) lv_event_get_user_data(e));
+            }, LV_EVENT_CLICKED, (void *) (intptr_t) s);
+            id(clim)->boost_btn[s] = bo;
             for (int n = 0; n < 3; n++) {
               const int i = s * 3 + n;
               lv_obj_t *r = button(sws, LV_SIZE_CONTENT, LV_SIZE_CONTENT, 24);
@@ -333,7 +346,9 @@ script:
           }
           for (int c = 0; c < 8; c++) {
             if (id(clim_sw_box)[c] == nullptr) continue;
-            bool any = false;
+            bool any = !id(clim)->boost_sensor[c].empty();
+            if (any) lv_obj_clear_flag(id(clim)->boost_btn[c], LV_OBJ_FLAG_HIDDEN);
+            else lv_obj_add_flag(id(clim)->boost_btn[c], LV_OBJ_FLAG_HIDDEN);
             for (int n = 0; n < 3; n++) {
               int i = c * 3 + n;
               bool on = !id(clim)->sw_entity[i].empty();
@@ -392,6 +407,7 @@ script:
                 lv_obj_set_size(b, pm, pm);
                 lv_obj_set_style_radius(b, pm / 2, 0);
               }
+              lv_obj_set_style_min_height(id(clim)->boost_btn[s], compact ? 40 : 48, 0);
               for (int n = 0; n < 3; n++)
                 lv_obj_set_style_min_height(id(clim_sw_row)[s * 3 + n], compact ? 40 : 48, 0);
               id(render_climate_card).execute(s);  // TARGET caption follows compact
@@ -530,6 +546,30 @@ script:
               if (single && !unavail) lv_obj_clear_flag(b, LV_OBJ_FLAG_HIDDEN);
               else lv_obj_add_flag(b, LV_OBJ_FLAG_HIDDEN);
             }
+          }
+
+          // ---- Boost chip --------------------------------------------------
+          if (!id(clim)->boost_sensor[slot].empty()) {
+            lv_obj_t *bo = id(clim)->boost_btn[slot];
+            const std::string &bst = id(clim)->boost_state[slot];
+            // Any other manual change (−/+, another level) is not a boost.
+            const bool on = bst == "on"
+                && id(clim)->boost_level[slot] == id(settings_page).string_value("climate_boost_level");
+            char t[32] = "Boost";
+            auto now = id(ha_time).now();
+            if (on && id(clim)->boost_until[slot] != 0 && now.is_valid()) {
+              int64_t left = id(clim)->boost_until[slot] - (int64_t) now.timestamp;
+              int m = left > 0 ? (int) ((left + 59) / 60) : 0;
+              if (m >= 60) snprintf(t, sizeof(t), "Boost \xc2\xb7 %d h %02d", m / 60, m % 60);
+              else if (m > 0) snprintf(t, sizeof(t), "Boost \xc2\xb7 %d min", m);
+            }
+            lv_obj_t *lbl = lv_obj_get_child(bo, 0);
+            if (strcmp(lv_label_get_text(lbl), t) != 0) lv_label_set_text(lbl, t);
+            lv_obj_set_style_bg_color(bo, lv_color_hex(on ? 0xE8743B : 0x2A2A2A), 0);
+            lv_obj_set_style_bg_color(bo, lv_color_hex(on ? 0xF09468 : 0x444444), LV_STATE_PRESSED);
+            lv_obj_set_style_text_color(lbl, lv_color_hex(on ? 0x111111 : 0xBBBBBB), 0);
+            lv_obj_set_style_opa(bo, bst.empty() || bst == "unavailable" || bst == "unknown"
+                ? LV_OPA_40 : LV_OPA_COVER, 0);
           }
 
           lv_obj_set_style_opa(id(clim_card)[slot], unavail && !st.empty() ? LV_OPA_50 : LV_OPA_COVER, 0);

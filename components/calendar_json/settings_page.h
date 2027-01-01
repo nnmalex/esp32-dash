@@ -101,19 +101,34 @@ class EntityListScanner {
   bool truncated_{false};
 };
 
-/// A free-text setting (`string:` field) owned by the settings page: no entity,
-/// so no static internal RAM. Allocated in PSRAM, saved to NVS on change. The
-/// value is only touched on the main loop; the rest is immutable after setup.
+/// A setting (`string:` field) owned by the settings page: no ESPHome entity, so
+/// no static internal RAM. Free text, a choice from `options`, or a Home
+/// Assistant entity picker when `domains` is set. Allocated in PSRAM, saved to NVS
+/// on change. The value is only touched on the main loop; the rest is immutable
+/// after setup.
 struct StringSetting {
   static constexpr size_t MAX_CHARS = 16;
-  using Value = char[MAX_CHARS * 4 + 1];  ///< UTF-8, NUL-terminated; the NVS blob
+  static constexpr size_t MAX_ENTITY_ID = 100;
+  // The NVS blobs (UTF-8, NUL-terminated). NVS checks the size on load, so
+  // changing one resets every setting stored with it.
+  using TextValue = char[MAX_CHARS * 4 + 1];
+  using EntityValue = char[MAX_ENTITY_ID + 1];
 
-  Value value;
+  char value[sizeof(EntityValue)];
   uint8_t max_length;        ///< in characters
   const char *placeholder;
   const char *only_field;    ///< key of the entity picker this row depends on; "" = always shown
   const char *only_domains;  ///< comma-separated domains it is shown for
+  const char *domains;       ///< comma-separated; non-empty makes this an entity picker
+  const char *options;       ///< comma-separated; non-empty makes this a dropdown
+  const char *initial;       ///< value until one is saved
   esphome::ESPPreferenceObject pref;
+
+  bool is_entity() const { return this->domains[0] != '\0'; }
+  bool is_choice() const { return this->options[0] != '\0'; }
+  size_t capacity() const { return this->is_entity() ? sizeof(EntityValue) : sizeof(TextValue); }
+  void load(uint32_t hash);
+  void save();
 };
 
 /// Device-hosted settings page (http://<device>/).
@@ -164,7 +179,8 @@ class SettingsPage : public esphome::Component, public AsyncWebHandler {
   }
 
   void add_string_field(const char *key, const char *group, const char *label, const char *help,
-                        const char *placeholder, uint8_t max_length, const char *only_field, const char *only_domains);
+                        const char *placeholder, uint8_t max_length, const char *only_field, const char *only_domains,
+                        const char *domains, const char *options, const char *initial);
   void set_on_string(void (*f)(const char *key)) { this->on_string_ = f; }
   /// Value of a `string:` field; "" when unset or unknown. Main loop only.
   const char *string_value(const char *key) const;
