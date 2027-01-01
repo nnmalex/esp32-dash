@@ -23,6 +23,8 @@
 
 #include "esp_heap_caps.h"
 
+struct _lv_obj_t;  // lv_obj_t, without pulling in lvgl.h
+
 namespace esp32_dash {
 
 struct ClimateState {
@@ -51,6 +53,17 @@ struct ClimateState {
   // ---- Per-card switch rows ---------------------------------------------------
   std::array<std::string, SWITCHES> sw_entity, sw_subbed, sw_name, sw_state;
   std::array<int, SWITCHES> sw_gen{};
+
+  // ---- Boost chip (Smart Heating Control) -------------------------------------
+  /// The room's "Manual change" binary sensor ("" = no boost chip on the card).
+  std::array<std::string, CARDS> boost_sensor, boost_subbed;
+  std::array<int, CARDS> boost_gen{};
+  std::array<std::string, CARDS> boost_state;
+  /// Level the manual change holds ("" = none, e.g. a temperature was set).
+  std::array<std::string, CARDS> boost_level;
+  /// Unix time the manual change ends (0 = not known).
+  std::array<int64_t, CARDS> boost_until{};
+  std::array<_lv_obj_t *, CARDS> boost_btn{};  ///< here, not in a global: static RAM
 
   // ---- Button row -------------------------------------------------------------
   std::array<std::string, BUTTONS> btn_entity, btn_subbed, btn_name, btn_state;
